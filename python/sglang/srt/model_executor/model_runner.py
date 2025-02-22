@@ -14,6 +14,7 @@
 """ModelRunner runs the forward passes of the models."""
 
 import gc
+import os
 import json
 import logging
 import time
@@ -456,7 +457,7 @@ class ModelRunner:
             torch.distributed.is_initialized()
         ), "Default torch process group must be initialized"
         assert group_name != "", "Group name cannot be empty"
-
+        os.environ.pop("CUDA_VISIBLE_DEVICES", None)
         rank = rank_offset + self.tp_rank
 
         logger.info(
@@ -472,7 +473,6 @@ class ModelRunner:
                 rank=rank,
                 group_name=group_name,
             )
-            dist.barrier(group=self._model_update_group, device_ids=[rank])
             return True, "Succeeded to initialize custom process group."
         except Exception as e:
             message = f"Failed to initialize custom process group: {e}."
@@ -492,6 +492,7 @@ class ModelRunner:
         target_dtype = (
             dtype if isinstance(dtype, torch.dtype) else getattr(torch, dtype)
         )
+        os.environ.pop("CUDA_VISIBLE_DEVICES", None)
 
         assert (
             self._model_update_group is not None

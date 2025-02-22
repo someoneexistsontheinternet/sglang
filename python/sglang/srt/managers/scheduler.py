@@ -1687,11 +1687,11 @@ class Scheduler:
     ) -> Tuple[bool, str]:
         """Update the online model parameter."""
         success, message = self.tp_worker.update_weights_from_distributed(recv_req)
-        if success:
-            flash_cache_success = self.flush_cache()
-            assert flash_cache_success, "Cache flush failed after updating weights"
-        else:
-            logger.error(message)
+        # if success:
+        #     flash_cache_success = self.flush_cache()
+        #     assert flash_cache_success, "Cache flush failed after updating weights"
+        # else:
+        #     logger.error(message)
         return UpdateWeightsFromDistributedReqOutput(success, message)
 
     def update_weights_from_tensor(self, recv_req: UpdateWeightsFromTensorReqInput):

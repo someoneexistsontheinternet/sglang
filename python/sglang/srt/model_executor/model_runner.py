@@ -457,7 +457,6 @@ class ModelRunner:
             torch.distributed.is_initialized()
         ), "Default torch process group must be initialized"
         assert group_name != "", "Group name cannot be empty"
-        os.environ.pop("CUDA_VISIBLE_DEVICES", None)
         rank = rank_offset + self.tp_rank
 
         logger.info(
@@ -492,7 +491,6 @@ class ModelRunner:
         target_dtype = (
             dtype if isinstance(dtype, torch.dtype) else getattr(torch, dtype)
         )
-        os.environ.pop("CUDA_VISIBLE_DEVICES", None)
 
         assert (
             self._model_update_group is not None

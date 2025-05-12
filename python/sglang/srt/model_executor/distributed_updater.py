@@ -141,10 +141,10 @@ def weight_updater_process(state_dict, q_heads, kv_heads, tp_rank, tp_size, gpu_
             object_list = [None]
             torch.distributed.broadcast_object_list(object_list, 0, group=gloo_group)
             name = object_list[0]["name"]
+            if name.lower() == "none":
+                continue
             shape = object_list[0]["shape"]
             dtype = object_list[0]["dtype"]
-            if name is "none":
-                continue
             target_dtype = (
                 dtype if isinstance(dtype, torch.dtype) else getattr(torch, dtype)
             )

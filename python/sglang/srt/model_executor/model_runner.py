@@ -355,14 +355,11 @@ class ModelRunner:
         )
         self.dtype = self.model_config.dtype
         ctx = torch.multiprocessing.get_context("spawn")
-        params = self.model.state_dict()
-        for name, param in params.items():
-            if isinstance(param, torch.Tensor):
-                param.share_memory_()
+        self.model.share_memory()
         self.mdl_distributed_proc = ctx.Process(
             target=weight_updater_process,
             args=(
-                params,
+                self.model,
                 self.model_config.num_attention_heads,
                 self.model_config.get_total_num_kv_heads(),
                 self.tp_rank,

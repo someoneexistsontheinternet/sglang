@@ -70,6 +70,7 @@ from sglang.srt.utils import (
     set_cpu_offload_max_bytes,
     set_cuda_arch,
 )
+from sglang.srt.model_executor.distributed_updater import weight_updater_process
 
 logger = logging.getLogger(__name__)
 
@@ -353,7 +354,21 @@ class ModelRunner:
             else None
         )
         self.dtype = self.model_config.dtype
-
+        ctx = torch.multiprocessing.get_context("spawn")
+        self.model.share_memory()
+        self.mdl_distributed_proc = ctx.Process(
+            target=weight_updater_process,
+            args=(
+                self.model,
+                self.model_config.num_attention_heads,
+                self.model_config.get_total_num_kv_heads(),
+                self.tp_rank,
+                self.tp_size,
+                self.gpu_id
+            ),
+            daemon=True
+        )
+        self.mdl_distributed_proc.start()
         logger.info(
             f"Load weight end. "
             f"type={type(self.model).__name__}, "

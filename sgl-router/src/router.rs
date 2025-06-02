@@ -334,7 +334,9 @@ impl Router {
                     .unwrap_or(actix_web::http::StatusCode::INTERNAL_SERVER_ERROR);
 
                 match res.bytes().await {
-                    Ok(body) => HttpResponse::build(status).body(body.to_vec()),
+                    Ok(body) => HttpResponse::build(status)
+                        .insert_header((CONTENT_TYPE, HeaderValue::from_static("application/json")))
+                        .body(body.to_vec()),
                     Err(e) => HttpResponse::InternalServerError()
                         .body(format!("Failed to read response body: {}", e)),
                 }
@@ -569,7 +571,9 @@ impl Router {
         if !is_stream {
             // For non-streaming requests, get response first
             let response = match res.bytes().await {
-                Ok(body) => HttpResponse::build(status).body(body.to_vec()),
+                Ok(body) => HttpResponse::build(status)
+                    .insert_header((CONTENT_TYPE, HeaderValue::from_static("application/json")))
+                    .body(body.to_vec()),
                 Err(e) => {
                     let error_msg = format!("Failed to get response body: {}", e);
                     HttpResponse::InternalServerError().body(error_msg)

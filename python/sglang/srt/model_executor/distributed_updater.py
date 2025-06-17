@@ -94,10 +94,9 @@ def get_sglang_urls(tp_size):
         return None, None
 
 
-def weight_updater_process(model, q_heads, kv_heads, tp_rank, tp_size, gpu_id):
+def weight_updater_process(state_dict, q_heads, kv_heads, tp_rank, tp_size, gpu_id):
     NUM_SGLANG_NODES = int(os.environ.get("NUM_INFERENCE_NODES", -1))
     CUDA_VISIBLE_DEVICES = str(os.environ.get("CUDA_VISIBLE_DEVICES", -1)).split(",")
-    state_dict = model.state_dict()
     # if NUM_SGLANG_NODES == -1:
     #     print(f"NUM_SGLANG_NODES is not set, exiting weight updater process", flush=True)
     #     return
@@ -143,8 +142,6 @@ def weight_updater_process(model, q_heads, kv_heads, tp_rank, tp_size, gpu_id):
             torch.distributed.broadcast_object_list(object_list, 0, group=gloo_group)
             name = object_list[0]["name"]
             if name.lower() == "none":
-                # periodically update the state_dict just in case :)
-                state_dict = model.state_dict()
                 continue
             shape = object_list[0]["shape"]
             dtype = object_list[0]["dtype"]

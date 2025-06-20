@@ -92,6 +92,25 @@ def get_sglang_urls(tp_size):
         return master_server, nodelist
     else:
         return None, None
+    
+
+def get_hostnames():
+    my_ip = socket.gethostbyname(socket.gethostname())
+    my_hostname = socket.gethostname()
+    with open('/etc/hosts', 'r') as f:
+        for line in f:
+            line = line.strip()
+            if line and not line.startswith('#'):
+                parts = line.split()
+                if len(parts) >= 2 and ((parts[0] == my_ip) or (my_hostname in parts)):
+                    ip = parts[0]
+                    if ip.startswith("127."):
+                        continue
+                    hostnames = parts[1:]  # ['hgx-1', 'dell-h100-nj4-1']
+                    print(f"IP: {ip}")
+                    print(f"Hostnames: {hostnames}")
+                    return parts
+    return None
 
 
 def weight_updater_process(state_dict, q_heads, kv_heads, tp_rank, tp_size, gpu_id):
@@ -101,16 +120,15 @@ def weight_updater_process(state_dict, q_heads, kv_heads, tp_rank, tp_size, gpu_
     #     print(f"NUM_SGLANG_NODES is not set, exiting weight updater process", flush=True)
     #     return
     world_size = ((NUM_SGLANG_NODES * 8)// tp_size) + 1
-    hostname = socket.gethostname()
+    hostnames = get_hostnames()
     # process for together cluster...
-    hostname = hostname.split(".")[0]
     for key, val in state_dict.items():
         print(f"{key}: {val.shape}", flush=True)
     master_addr, urls = get_sglang_urls(tp_size)
     torch.cuda.set_device(tp_rank)
     print(f"Beginning weight updater process on TP rank {tp_rank} of {tp_size} with q heads: {q_heads} and "
           f"kv heads: {kv_heads} and gpu_id {gpu_id} with CUDA_VISIBLE_DEVICES={CUDA_VISIBLE_DEVICES}"
-          f" with hostname: {hostname}, master {master_addr}, and world size: {world_size}", flush=True)
+          f" with hostname: {hostnames[1]}, master {master_addr}, and world size: {world_size}", flush=True)
     if master_addr is None:
         print(f"Master address is None, exiting weight updater process", flush=True)
         return
@@ -118,7 +136,7 @@ def weight_updater_process(state_dict, q_heads, kv_heads, tp_rank, tp_size, gpu_
     ranks_per_node = 8 // tp_size
     for i, url in enumerate(urls):
         print(f"Worker {i} url: {url}", flush=True)
-        if hostname in url:
+        if url in hostnames:
             rank = (ranks_per_node * i + int(CUDA_VISIBLE_DEVICES[gpu_id])) + 1
     if rank == -1:
         print(f"Rank is -1, exiting weight updater process", flush=True)

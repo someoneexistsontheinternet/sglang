@@ -1,3 +1,13 @@
+# INSTALLATION INSTRUCTIONS
+
+```sh
+pip install -e python[all]
+# if on B200s do the below
+pip uninstall sgl-kernel
+pip install --upgrade https://github.com/sgl-project/whl/releases/download/v0.1.9/sgl_kernel-0.1.9+cu128-cp39-abi3-manylinux2014_x86_64.whl
+```
+
+# README
 <div align="center" id="sglangtop">
 <img src="https://raw.githubusercontent.com/sgl-project/sglang/main/assets/logo.png" alt="logo" width="400" margin="10px"></img>
 

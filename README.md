@@ -1,6 +1,7 @@
 # INSTALLATION INSTRUCTIONS
 
 ```sh
+pip install torch==2.7.1 --index-url https://download.pytorch.org/whl/cu128
 pip install -e python[all]
 # if on B200s do the below
 pip uninstall sgl-kernel

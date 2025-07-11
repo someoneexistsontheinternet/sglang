@@ -77,7 +77,7 @@ def init_process_group(
 
 def get_sglang_urls(tp_size):
     sglang_slurm_num_nodes = int(os.environ.get("NUM_INFERENCE_NODES", -1))
-    if sglang_slurm_num_nodes > 0:
+    if sglang_slurm_num_nodes == 0:
         # parse SLURM_JOB_NODELIST
         nodelist = (
             os.popen(f'scontrol show hostnames {os.environ["SLURM_JOB_NODELIST"]}')
@@ -86,9 +86,18 @@ def get_sglang_urls(tp_size):
         )
         urls = []
         master_server = nodelist[0] + ":26756"
-        nodelist = [node for node in nodelist if node != ""][
-            -sglang_slurm_num_nodes :
-        ]
+        nodelist = [nodelist[0]]
+        return master_server, nodelist
+    elif sglang_slurm_num_nodes > 0:
+        # parse SLURM_JOB_NODELIST
+        nodelist = (
+            os.popen(f'scontrol show hostnames {os.environ["SLURM_JOB_NODELIST"]}')
+            .read()
+            .split("\n")
+        )
+        urls = []
+        master_server = "localhost" + ":26756"
+        nodelist = ["localhost"]
         return master_server, nodelist
     else:
         return None, None
@@ -119,7 +128,7 @@ def weight_updater_process(state_dict, q_heads, kv_heads, tp_rank, tp_size, gpu_
     # if NUM_SGLANG_NODES == -1:
     #     print(f"NUM_SGLANG_NODES is not set, exiting weight updater process", flush=True)
     #     return
-    world_size = ((NUM_SGLANG_NODES * 8)// tp_size) + 1
+    world_size = ((NUM_SGLANG_NODES * 8)// tp_size) + 1 if NUM_SGLANG_NODES != 0 else 5
     hostnames = get_hostnames()
     # process for together cluster...
     for key, val in state_dict.items():
@@ -133,11 +142,15 @@ def weight_updater_process(state_dict, q_heads, kv_heads, tp_rank, tp_size, gpu_
         print(f"Master address is None, exiting weight updater process", flush=True)
         return
     rank = -1
-    ranks_per_node = 8 // tp_size
-    for i, url in enumerate(urls):
-        print(f"Worker {i} url: {url}", flush=True)
-        if url in hostnames:
-            rank = (ranks_per_node * i + int(CUDA_VISIBLE_DEVICES[gpu_id])) + 1
+    # Probably always 4 in single node? But just in case someone needs tp for whatever reason
+    ranks_per_node = 8 // tp_size if NUM_SGLANG_NODES != 0 else 4 // tp_size
+    if NUM_SGLANG_NODES == 0:
+        rank = int(CUDA_VISIBLE_DEVICES[gpu_id]) + 1 - 4  # Skip the first 4 ranks for single node
+    else:
+        for i, url in enumerate(urls):
+            print(f"Worker {i} url: {url}", flush=True)
+            if url in hostnames:
+                rank = (ranks_per_node * i + int(CUDA_VISIBLE_DEVICES[gpu_id])) + 1
     if rank == -1:
         print(f"Rank is -1, exiting weight updater process", flush=True)
         return

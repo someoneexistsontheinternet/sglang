@@ -77,7 +77,7 @@ def init_process_group(
 
 def get_sglang_urls(tp_size):
     sglang_slurm_num_nodes = int(os.environ.get("NUM_INFERENCE_NODES", -1))
-    if sglang_slurm_num_nodes == 0:
+    if sglang_slurm_num_nodes > 0:
         # parse SLURM_JOB_NODELIST
         nodelist = (
             os.popen(f'scontrol show hostnames {os.environ["SLURM_JOB_NODELIST"]}')
@@ -86,9 +86,11 @@ def get_sglang_urls(tp_size):
         )
         urls = []
         master_server = nodelist[0] + ":26756"
-        nodelist = [nodelist[0]]
+        nodelist = [node for node in nodelist if node != ""][
+            -sglang_slurm_num_nodes :
+        ]
         return master_server, nodelist
-    elif sglang_slurm_num_nodes > 0:
+    elif sglang_slurm_num_nodes == 0:
         # parse SLURM_JOB_NODELIST
         nodelist = (
             os.popen(f'scontrol show hostnames {os.environ["SLURM_JOB_NODELIST"]}')

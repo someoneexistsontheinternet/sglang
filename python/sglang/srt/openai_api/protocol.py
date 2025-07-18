@@ -283,7 +283,7 @@ class ToolCall(BaseModel):
 
 
 class ChatCompletionMessageGenericParam(BaseModel):
-    role: Literal["system", "assistant", "tool"]
+    role: str
     content: Union[str, List[ChatCompletionMessageContentTextPart], None]
     tool_call_id: Optional[str] = None
     name: Optional[str] = None
@@ -292,7 +292,7 @@ class ChatCompletionMessageGenericParam(BaseModel):
 
 
 class ChatCompletionMessageUserParam(BaseModel):
-    role: Literal["user"]
+    role: str
     content: Union[str, List[ChatCompletionMessageContentPart]]
 
 

@@ -265,6 +265,7 @@ def weight_updater_process(state_dict, q_heads, kv_heads, tp_rank, tp_size, gpu_
     total_group_size = num_training_gpus + world_size
     rank = rank + num_training_gpus  # scale rank up by num_training_gpus
     print(f"Total group size: {total_group_size}", flush=True)
+    print(f"Num training gpus: {num_training_gpus}", flush=True)
     print(f"Creating process group with rank {rank} of {total_group_size}", flush=True)
     sglang_group = torch.distributed.init_process_group(
         backend="gloo",
@@ -333,9 +334,12 @@ def weight_updater_process(state_dict, q_heads, kv_heads, tp_rank, tp_size, gpu_
                         torch.cat(tensor_list[i::json_data["tp_degree"]], dim=0)
                     )
                 if json_data["tp_degree"] > 1:
-                    tensor = torch.cat(
-                        tensor_parallel_tensors,
-                        dim=json_data["param_mappings"][tt_name]["tp_shard_dim"]).contiguous()
+                    if tensor_parallel_tensors[0].shape == state_dict[name].shape:
+                        tensor = tensor_parallel_tensors[0].contiguous()
+                    else:
+                        tensor = torch.cat(
+                            tensor_parallel_tensors,
+                            dim=json_data["param_mappings"][tt_name]["tp_shard_dim"]).contiguous()
                 else:
                     tensor = tensor_parallel_tensors[0].contiguous()
             else:
@@ -343,6 +347,7 @@ def weight_updater_process(state_dict, q_heads, kv_heads, tp_rank, tp_size, gpu_
                 tensor = torch.cat(tensor_list, dim=json_data["param_mappings"][tt_name]["tp_shard_dim"]).contiguous()
             if tensor.dtype != state_dict[name].dtype:
                 tensor = tensor.to(state_dict[name].dtype)
+            
             if "qkv_proj.weight" in name:
                 key_val = "q" if ".wq." in tt_name else "v" if ".wv." in tt_name else "k"
                 if key_val == "q":
@@ -390,7 +395,10 @@ def weight_updater_process(state_dict, q_heads, kv_heads, tp_rank, tp_size, gpu_
                 if len(shape) == 2:
                     tensor = permute(tensor, shape[0]).contiguous()
                 elif len(shape) == 1:
-                    tensor = permute_1d(tensor, shape[0]).contiguous()
+                    if "q_norm" in name or "k_norm" in name:
+                        tensor = permute_1d(tensor, 1).contiguous()
+                    else:
+                        tensor = permute_1d(tensor, shape[0]).contiguous()
                 else:
                     raise ValueError(f"Tensor {name} has shape {shape} and needs permute, but is not 1D or 2D")
                 state_dict[name].data.copy_(tensor)

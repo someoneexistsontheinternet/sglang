@@ -430,7 +430,7 @@ class OpenAIServingChat(OpenAIServingBase):
                 # Handle logprobs
                 choice_logprobs = None
                 if request.logprobs:
-                    choice_logprobs, new_total = self._process_streaming_logprobs_v2(
+                    choice_logprobs, new_total = self._process_streaming_logprobs(
                         content, n_prev_tokens.get(index, 0)
                     )
                     n_prev_tokens[index] = new_total
@@ -797,22 +797,6 @@ class OpenAIServingChat(OpenAIServingBase):
         return None, text, finish_reason
 
     def _process_streaming_logprobs(
-        self, content: Dict[str, Any], n_prev_token: int
-    ) -> ChoiceLogprobs:
-        """Process logprobs for streaming response (legacy cumulative style)."""
-        logprobs = to_openai_style_logprobs(
-            output_token_logprobs=content["meta_info"]["output_token_logprobs"][
-                n_prev_token:
-            ],
-            output_top_logprobs=content["meta_info"].get("output_top_logprobs", [])[
-                n_prev_token:
-            ],
-        )
-
-        token_logprobs = self._process_logprobs_tokens(logprobs, use_token_index=False)
-        return ChoiceLogprobs(content=token_logprobs)
-
-    def _process_streaming_logprobs_v2(
         self, content: Dict[str, Any], n_prev_token: int
     ) -> tuple[ChoiceLogprobs, int]:
         """Process logprobs for streaming response with delta contract.

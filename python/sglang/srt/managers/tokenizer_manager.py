@@ -1525,7 +1525,7 @@ class TokenizerManager:
             }
 
             if getattr(state.obj, "return_logprob", False):
-                self.convert_logprob_style_v2(
+                self.convert_logprob_style(
                     meta_info,
                     state,
                     state.obj.top_logprobs_num,
@@ -1594,7 +1594,7 @@ class TokenizerManager:
             if self.crash_dump_folder and state.finished and state.obj.log_metrics:
                 self.record_request_for_crash_dump(state, out_dict)
 
-    def convert_logprob_style_v2(
+    def convert_logprob_style(
         self,
         meta_info: dict,
         state: ReqState,

@@ -26,6 +26,20 @@ from sglang.srt.managers.tokenizer_manager import TokenizerManager
 
 logger = logging.getLogger(__name__)
 
+# Fast JSON dumps for SSE events (prefer orjson, fallback to stdlib json)
+try:  # pragma: no cover
+    import orjson as _orjson  # type: ignore
+except Exception:  # pragma: no cover
+    _orjson = None
+import json as _stdlib_json
+
+
+def _model_dump_json_fast(obj, *, exclude_none: bool = False) -> str:
+    d = obj.model_dump(exclude_none=exclude_none)
+    if _orjson is not None:
+        return _orjson.dumps(d).decode()
+    return _stdlib_json.dumps(d, separators=(",", ":"), ensure_ascii=False)
+
 
 class OpenAIServingCompletion(OpenAIServingBase):
     """Handler for /v1/completion requests"""
@@ -222,7 +236,7 @@ class OpenAIServingCompletion(OpenAIServingBase):
                     model=request.model,
                 )
 
-                yield f"data: {chunk.model_dump_json()}\n\n"
+                yield f"data: {_model_dump_json_fast(chunk)}\n\n"
 
             if request.return_hidden_states and hidden_states:
                 for index, choice_hidden_states in hidden_states.items():
@@ -246,7 +260,7 @@ class OpenAIServingCompletion(OpenAIServingBase):
                             ],
                             model=request.model,
                         )
-                        yield f"data: {hidden_states_chunk.model_dump_json()}\n\n"
+                        yield f"data: {_model_dump_json_fast(hidden_states_chunk)}\n\n"
 
             # Handle final usage chunk
             if request.stream_options and request.stream_options.include_usage:
@@ -264,7 +278,7 @@ class OpenAIServingCompletion(OpenAIServingBase):
                     model=request.model,
                     usage=usage,
                 )
-                final_usage_data = final_usage_chunk.model_dump_json(exclude_none=True)
+                final_usage_data = _model_dump_json_fast(final_usage_chunk, exclude_none=True)
                 yield f"data: {final_usage_data}\n\n"
 
         except Exception as e:

@@ -1525,7 +1525,7 @@ class TokenizerManager:
             }
 
             if getattr(state.obj, "return_logprob", False):
-                self.convert_logprob_style(
+                self.convert_logprob_style_v2(
                     meta_info,
                     state,
                     state.obj.top_logprobs_num,
@@ -1594,7 +1594,7 @@ class TokenizerManager:
             if self.crash_dump_folder and state.finished and state.obj.log_metrics:
                 self.record_request_for_crash_dump(state, out_dict)
 
-    def convert_logprob_style(
+    def convert_logprob_style_v2(
         self,
         meta_info: dict,
         state: ReqState,
@@ -1604,84 +1604,150 @@ class TokenizerManager:
         recv_obj: BatchStrOut,
         recv_obj_index: int,
     ):
+        """Convert and populate meta_info logprobs for streaming and non-streaming.
+
+        Streaming: only include deltas for this chunk and expose cumulative total
+        via 'output_logprobs_total_len' to avoid O(N^2) payloads.
+        Non-streaming: include full arrays for backward compatibility.
+        """
         if recv_obj.input_token_logprobs_val is None:
             return
 
-        if len(recv_obj.input_token_logprobs_val) > 0:
-            state.input_token_logprobs_val.extend(
-                recv_obj.input_token_logprobs_val[recv_obj_index]
+        is_streaming = getattr(state.obj, "stream", False)
+
+        # Extend state with new input logprobs
+        new_input_token_logprobs_val = (
+            recv_obj.input_token_logprobs_val[recv_obj_index]
+            if len(recv_obj.input_token_logprobs_val) > 0
+            else []
+        )
+        new_input_token_logprobs_idx = (
+            recv_obj.input_token_logprobs_idx[recv_obj_index]
+            if len(recv_obj.input_token_logprobs_idx) > 0
+            else []
+        )
+        if new_input_token_logprobs_val:
+            state.input_token_logprobs_val.extend(new_input_token_logprobs_val)
+            state.input_token_logprobs_idx.extend(new_input_token_logprobs_idx)
+
+        # Extend state with new output logprobs
+        new_output_token_logprobs_val = recv_obj.output_token_logprobs_val[recv_obj_index]
+        new_output_token_logprobs_idx = recv_obj.output_token_logprobs_idx[recv_obj_index]
+        state.output_token_logprobs_val.extend(new_output_token_logprobs_val)
+        state.output_token_logprobs_idx.extend(new_output_token_logprobs_idx)
+
+        if is_streaming:
+            meta_info["output_logprobs_total_len"] = len(state.output_token_logprobs_val)
+            if new_input_token_logprobs_val:
+                meta_info["input_token_logprobs"] = self.detokenize_logprob_tokens(
+                    new_input_token_logprobs_val,
+                    new_input_token_logprobs_idx,
+                    return_text_in_logprobs,
+                )
+            meta_info["output_token_logprobs"] = self.detokenize_logprob_tokens(
+                new_output_token_logprobs_val,
+                new_output_token_logprobs_idx,
+                return_text_in_logprobs,
             )
-            state.input_token_logprobs_idx.extend(
-                recv_obj.input_token_logprobs_idx[recv_obj_index]
+        else:
+            meta_info["input_token_logprobs"] = self.detokenize_logprob_tokens(
+                state.input_token_logprobs_val,
+                state.input_token_logprobs_idx,
+                return_text_in_logprobs,
             )
-        state.output_token_logprobs_val.extend(
-            recv_obj.output_token_logprobs_val[recv_obj_index]
-        )
-        state.output_token_logprobs_idx.extend(
-            recv_obj.output_token_logprobs_idx[recv_obj_index]
-        )
-        meta_info["input_token_logprobs"] = self.detokenize_logprob_tokens(
-            state.input_token_logprobs_val,
-            state.input_token_logprobs_idx,
-            return_text_in_logprobs,
-        )
-        meta_info["output_token_logprobs"] = self.detokenize_logprob_tokens(
-            state.output_token_logprobs_val,
-            state.output_token_logprobs_idx,
-            return_text_in_logprobs,
-        )
+            meta_info["output_token_logprobs"] = self.detokenize_logprob_tokens(
+                state.output_token_logprobs_val,
+                state.output_token_logprobs_idx,
+                return_text_in_logprobs,
+            )
 
         if top_logprobs_num > 0:
-            if len(recv_obj.input_top_logprobs_val) > 0:
-                state.input_top_logprobs_val.extend(
-                    recv_obj.input_top_logprobs_val[recv_obj_index]
+            new_input_top_logprobs_val = (
+                recv_obj.input_top_logprobs_val[recv_obj_index]
+                if len(recv_obj.input_top_logprobs_val) > 0
+                else []
+            )
+            new_input_top_logprobs_idx = (
+                recv_obj.input_top_logprobs_idx[recv_obj_index]
+                if len(recv_obj.input_top_logprobs_idx) > 0
+                else []
+            )
+            if new_input_top_logprobs_val:
+                state.input_top_logprobs_val.extend(new_input_top_logprobs_val)
+                state.input_top_logprobs_idx.extend(new_input_top_logprobs_idx)
+
+            new_output_top_logprobs_val = recv_obj.output_top_logprobs_val[recv_obj_index]
+            new_output_top_logprobs_idx = recv_obj.output_top_logprobs_idx[recv_obj_index]
+            state.output_top_logprobs_val.extend(new_output_top_logprobs_val)
+            state.output_top_logprobs_idx.extend(new_output_top_logprobs_idx)
+
+            if is_streaming:
+                if new_input_top_logprobs_val:
+                    meta_info["input_top_logprobs"] = self.detokenize_top_logprobs_tokens(
+                        new_input_top_logprobs_val,
+                        new_input_top_logprobs_idx,
+                        return_text_in_logprobs,
+                    )
+                meta_info["output_top_logprobs"] = self.detokenize_top_logprobs_tokens(
+                    new_output_top_logprobs_val,
+                    new_output_top_logprobs_idx,
+                    return_text_in_logprobs,
                 )
-                state.input_top_logprobs_idx.extend(
-                    recv_obj.input_top_logprobs_idx[recv_obj_index]
+            else:
+                meta_info["input_top_logprobs"] = self.detokenize_top_logprobs_tokens(
+                    state.input_top_logprobs_val,
+                    state.input_top_logprobs_idx,
+                    return_text_in_logprobs,
                 )
-            state.output_top_logprobs_val.extend(
-                recv_obj.output_top_logprobs_val[recv_obj_index]
-            )
-            state.output_top_logprobs_idx.extend(
-                recv_obj.output_top_logprobs_idx[recv_obj_index]
-            )
-            meta_info["input_top_logprobs"] = self.detokenize_top_logprobs_tokens(
-                state.input_top_logprobs_val,
-                state.input_top_logprobs_idx,
-                return_text_in_logprobs,
-            )
-            meta_info["output_top_logprobs"] = self.detokenize_top_logprobs_tokens(
-                state.output_top_logprobs_val,
-                state.output_top_logprobs_idx,
-                return_text_in_logprobs,
-            )
+                meta_info["output_top_logprobs"] = self.detokenize_top_logprobs_tokens(
+                    state.output_top_logprobs_val,
+                    state.output_top_logprobs_idx,
+                    return_text_in_logprobs,
+                )
 
         if token_ids_logprob is not None:
-            if len(recv_obj.input_token_ids_logprobs_val) > 0:
-                state.input_token_ids_logprobs_val.extend(
-                    recv_obj.input_token_ids_logprobs_val[recv_obj_index]
+            new_input_token_ids_logprobs_val = (
+                recv_obj.input_token_ids_logprobs_val[recv_obj_index]
+                if len(recv_obj.input_token_ids_logprobs_val) > 0
+                else []
+            )
+            new_input_token_ids_logprobs_idx = (
+                recv_obj.input_token_ids_logprobs_idx[recv_obj_index]
+                if len(recv_obj.input_token_ids_logprobs_idx) > 0
+                else []
+            )
+            if new_input_token_ids_logprobs_val:
+                state.input_token_ids_logprobs_val.extend(new_input_token_ids_logprobs_val)
+                state.input_token_ids_logprobs_idx.extend(new_input_token_ids_logprobs_idx)
+
+            new_output_token_ids_logprobs_val = recv_obj.output_token_ids_logprobs_val[recv_obj_index]
+            new_output_token_ids_logprobs_idx = recv_obj.output_token_ids_logprobs_idx[recv_obj_index]
+            state.output_token_ids_logprobs_val.extend(new_output_token_ids_logprobs_val)
+            state.output_token_ids_logprobs_idx.extend(new_output_token_ids_logprobs_idx)
+
+            if is_streaming:
+                if new_input_token_ids_logprobs_val:
+                    meta_info["input_token_ids_logprobs"] = self.detokenize_top_logprobs_tokens(
+                        new_input_token_ids_logprobs_val,
+                        new_input_token_ids_logprobs_idx,
+                        return_text_in_logprobs,
+                    )
+                meta_info["output_token_ids_logprobs"] = self.detokenize_top_logprobs_tokens(
+                    new_output_token_ids_logprobs_val,
+                    new_output_token_ids_logprobs_idx,
+                    return_text_in_logprobs,
                 )
-                state.input_token_ids_logprobs_idx.extend(
-                    recv_obj.input_token_ids_logprobs_idx[recv_obj_index]
+            else:
+                meta_info["input_token_ids_logprobs"] = self.detokenize_top_logprobs_tokens(
+                    state.input_token_ids_logprobs_val,
+                    state.input_token_ids_logprobs_idx,
+                    return_text_in_logprobs,
                 )
-            state.output_token_ids_logprobs_val.extend(
-                recv_obj.output_token_ids_logprobs_val[recv_obj_index]
-            )
-            state.output_token_ids_logprobs_idx.extend(
-                recv_obj.output_token_ids_logprobs_idx[recv_obj_index]
-            )
-            meta_info["input_token_ids_logprobs"] = self.detokenize_top_logprobs_tokens(
-                state.input_token_ids_logprobs_val,
-                state.input_token_ids_logprobs_idx,
-                return_text_in_logprobs,
-            )
-            meta_info["output_token_ids_logprobs"] = (
-                self.detokenize_top_logprobs_tokens(
+                meta_info["output_token_ids_logprobs"] = self.detokenize_top_logprobs_tokens(
                     state.output_token_ids_logprobs_val,
                     state.output_token_ids_logprobs_idx,
                     return_text_in_logprobs,
                 )
-            )
 
     def detokenize_logprob_tokens(
         self,

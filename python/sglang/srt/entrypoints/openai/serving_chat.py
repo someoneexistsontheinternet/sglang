@@ -42,6 +42,20 @@ from sglang.utils import convert_json_schema_to_str
 
 logger = logging.getLogger(__name__)
 
+# Fast JSON dumps for SSE events (prefer orjson, fallback to stdlib json)
+try:  # pragma: no cover
+    import orjson as _orjson  # type: ignore
+except Exception:  # pragma: no cover
+    _orjson = None
+import json as _stdlib_json
+
+
+def _model_dump_json_fast(obj, *, exclude_none: bool = False) -> str:
+    d = obj.model_dump(exclude_none=exclude_none)
+    if _orjson is not None:
+        return _orjson.dumps(d).decode()
+    return _stdlib_json.dumps(d, separators=(",", ":"), ensure_ascii=False)
+
 
 class OpenAIServingChat(OpenAIServingBase):
     """Handler for /v1/chat/completions requests"""
@@ -416,12 +430,10 @@ class OpenAIServingChat(OpenAIServingBase):
                 # Handle logprobs
                 choice_logprobs = None
                 if request.logprobs:
-                    choice_logprobs = self._process_streaming_logprobs(
+                    choice_logprobs, new_total = self._process_streaming_logprobs_v2(
                         content, n_prev_tokens.get(index, 0)
                     )
-                    n_prev_tokens[index] = len(
-                        content["meta_info"]["output_token_logprobs"]
-                    )
+                    n_prev_tokens[index] = new_total
 
                 finish_reason = content["meta_info"]["finish_reason"]
                 finish_reason_type = finish_reason["type"] if finish_reason else None
@@ -446,7 +458,7 @@ class OpenAIServingChat(OpenAIServingBase):
                         choices=[choice_data],
                         model=request.model,
                     )
-                    yield f"data: {chunk.model_dump_json()}\n\n"
+                    yield f"data: {_model_dump_json_fast(chunk)}\n\n"
 
                 # Process content delta
                 stream_buffer = stream_buffers.get(index, "")
@@ -473,7 +485,7 @@ class OpenAIServingChat(OpenAIServingBase):
                             choices=[choice_data],
                             model=request.model,
                         )
-                        yield f"data: {chunk.model_dump_json()}\n\n"
+                        yield f"data: {_model_dump_json_fast(chunk)}\n\n"
 
                 # Handle tool calls
                 if request.tool_choice != "none" and request.tools:
@@ -513,7 +525,7 @@ class OpenAIServingChat(OpenAIServingBase):
                             choices=[choice_data],
                             model=request.model,
                         )
-                        yield f"data: {chunk.model_dump_json()}\n\n"
+                        yield f"data: {_model_dump_json_fast(chunk)}\n\n"
 
             # Send finish_reason chunks for each index that completed
             for idx, finish_reason_data in finish_reasons.items():
@@ -544,7 +556,7 @@ class OpenAIServingChat(OpenAIServingBase):
                     model=request.model,
                     usage=None,
                 )
-                yield f"data: {finish_reason_chunk.model_dump_json()}\n\n"
+                yield f"data: {_model_dump_json_fast(finish_reason_chunk)}\n\n"
 
             # Send hidden states if requested
             if request.return_hidden_states and hidden_states:
@@ -569,7 +581,7 @@ class OpenAIServingChat(OpenAIServingBase):
                             ],
                             model=request.model,
                         )
-                        yield f"data: {hidden_states_chunk.model_dump_json()}\n\n"
+                        yield f"data: {_model_dump_json_fast(hidden_states_chunk)}\n\n"
 
             # Additional usage chunk
             if request.stream_options and request.stream_options.include_usage:
@@ -587,7 +599,7 @@ class OpenAIServingChat(OpenAIServingBase):
                     model=request.model,
                     usage=usage,
                 )
-                yield f"data: {usage_chunk.model_dump_json()}\n\n"
+                yield f"data: {_model_dump_json_fast(usage_chunk)}\n\n"
 
         except ValueError as e:
             error = self.create_streaming_error_response(str(e))
@@ -787,7 +799,7 @@ class OpenAIServingChat(OpenAIServingBase):
     def _process_streaming_logprobs(
         self, content: Dict[str, Any], n_prev_token: int
     ) -> ChoiceLogprobs:
-        """Process logprobs for streaming response"""
+        """Process logprobs for streaming response (legacy cumulative style)."""
         logprobs = to_openai_style_logprobs(
             output_token_logprobs=content["meta_info"]["output_token_logprobs"][
                 n_prev_token:
@@ -799,6 +811,32 @@ class OpenAIServingChat(OpenAIServingBase):
 
         token_logprobs = self._process_logprobs_tokens(logprobs, use_token_index=False)
         return ChoiceLogprobs(content=token_logprobs)
+
+    def _process_streaming_logprobs_v2(
+        self, content: Dict[str, Any], n_prev_token: int
+    ) -> tuple[ChoiceLogprobs, int]:
+        """Process logprobs for streaming response with delta contract.
+
+        If 'output_logprobs_total_len' is present in meta_info, the arrays are deltas,
+        and 'output_logprobs_total_len' gives the cumulative total. Otherwise, fall
+        back to legacy cumulative arrays and infer the new total by length.
+        """
+        meta = content["meta_info"]
+        if "output_logprobs_total_len" in meta:
+            logprobs = to_openai_style_logprobs(
+                output_token_logprobs=meta["output_token_logprobs"],
+                output_top_logprobs=meta.get("output_top_logprobs", []),
+            )
+            new_total = int(meta["output_logprobs_total_len"])  # cumulative total
+        else:
+            logprobs = to_openai_style_logprobs(
+                output_token_logprobs=meta["output_token_logprobs"][n_prev_token:],
+                output_top_logprobs=meta.get("output_top_logprobs", [])[n_prev_token:],
+            )
+            new_total = len(meta["output_token_logprobs"])  # cumulative total inferred
+
+        token_logprobs = self._process_logprobs_tokens(logprobs, use_token_index=False)
+        return ChoiceLogprobs(content=token_logprobs), new_total
 
     def _process_reasoning_stream(
         self,
@@ -868,7 +906,7 @@ class OpenAIServingChat(OpenAIServingBase):
                 choices=[choice_data],
                 model=request.model,
             )
-            yield f"data: {chunk.model_dump_json()}\n\n"
+            yield f"data: {_model_dump_json_fast(chunk)}\n\n"
 
         # Yield tool calls
         for call_item in calls:
@@ -905,7 +943,7 @@ class OpenAIServingChat(OpenAIServingBase):
                 choices=[choice_data],
                 model=request.model,
             )
-            yield f"data: {chunk.model_dump_json()}\n\n"
+            yield f"data: {_model_dump_json_fast(chunk)}\n\n"
 
     def _check_for_unstreamed_tool_args(
         self,
@@ -975,6 +1013,6 @@ class OpenAIServingChat(OpenAIServingBase):
                 model=request.model,
             )
 
-            return f"data: {chunk.model_dump_json()}\n\n"
+            return f"data: {_model_dump_json_fast(chunk)}\n\n"
 
         return None

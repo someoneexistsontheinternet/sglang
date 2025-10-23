@@ -223,30 +223,12 @@ class OpenAIServingCompletion(OpenAIServingBase):
                 # Handle logprobs
                 logprobs = None
                 if request.logprobs is not None:
-                    # The first chunk and echo is enabled.
-                    if not stream_buffer and request.echo:
-                        input_token_logprobs = content["meta_info"][
-                            "input_token_logprobs"
-                        ]
-                        input_top_logprobs = content["meta_info"]["input_top_logprobs"]
-                    else:
-                        input_token_logprobs = None
-                        input_top_logprobs = None
-
+                    is_first_chunk_with_echo = (not stream_buffer) and request.echo
                     n_prev_token = n_prev_tokens.get(index, 0)
-                    logprobs = to_openai_style_logprobs(
-                        input_token_logprobs=input_token_logprobs,
-                        input_top_logprobs=input_top_logprobs,
-                        output_token_logprobs=content["meta_info"][
-                            "output_token_logprobs"
-                        ][n_prev_token:],
-                        output_top_logprobs=content["meta_info"]["output_top_logprobs"][
-                            n_prev_token:
-                        ],
+                    logprobs, new_total = self._process_streaming_logprobs(
+                        content, n_prev_token, is_first_chunk_with_echo
                     )
-                    n_prev_tokens[index] = len(
-                        content["meta_info"]["output_token_logprobs"]
-                    )
+                    n_prev_tokens[index] = new_total
 
                 # Generate delta
                 delta = text[len(stream_buffer) :]
@@ -348,6 +330,51 @@ class OpenAIServingCompletion(OpenAIServingBase):
         )
 
         return response
+
+    def _process_streaming_logprobs(
+        self,
+        content: Dict[str, Any],
+        n_prev_token: int,
+        is_first_chunk_with_echo: bool,
+    ) -> tuple[Any, int]:
+        """Process logprobs for streaming completion response with delta contract.
+
+        If 'output_logprobs_total_len' exists in meta_info, the arrays provided are
+        already deltas for this chunk, and the field gives the cumulative total.
+        Otherwise, the arrays are cumulative and need slicing from n_prev_token.
+        """
+
+        meta = content["meta_info"]
+
+        # Input logprobs are only included on the very first chunk when echo is enabled
+        if is_first_chunk_with_echo:
+            input_token_logprobs = meta.get("input_token_logprobs")
+            input_top_logprobs = meta.get("input_top_logprobs")
+        else:
+            input_token_logprobs = None
+            input_top_logprobs = None
+
+        if "output_logprobs_total_len" in meta:
+            # Deltas provided by backend; trust the total length counter.
+            output_token_logprobs = meta.get("output_token_logprobs", [])
+            output_top_logprobs = meta.get("output_top_logprobs", [])
+            new_total = int(meta["output_logprobs_total_len"])  # cumulative total
+        else:
+            # Cumulative arrays; slice to delta by previous token count.
+            full_out_token_lp = meta.get("output_token_logprobs", [])
+            full_out_top_lp = meta.get("output_top_logprobs", [])
+            output_token_logprobs = full_out_token_lp[n_prev_token:]
+            output_top_logprobs = full_out_top_lp[n_prev_token:]
+            new_total = len(full_out_token_lp)
+
+        logprobs = to_openai_style_logprobs(
+            input_token_logprobs=input_token_logprobs,
+            input_top_logprobs=input_top_logprobs,
+            output_token_logprobs=output_token_logprobs,
+            output_top_logprobs=output_top_logprobs,
+        )
+
+        return logprobs, new_total
 
     def _build_completion_response(
         self,
